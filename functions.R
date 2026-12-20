@@ -5,14 +5,17 @@
 # ---- function to calculate latest results after any eliminations ---- 
 get_results <- function(df) {
   
+  # active ballots: those that still have a continuing (non-eliminated) choice
+  n_active <- n_distinct(df$vote)
+  
   df %>% 
     group_by(pie, rank_name) %>% 
     summarise(votes = n_distinct(vote), .groups = "drop") %>% 
     pivot_wider(names_from = rank_name, values_from = votes) %>% 
     mutate(
       across(where(is.integer), ~replace_na(., 0)),
-      # % of total 1st place votes (need 50%+ to win)
-      percent = first / n_ballots,
+      # % of active ballots' 1st place votes (need more than 50% of active ballots to win)
+      percent = first / n_active,
       voting_round = as.integer(NA),
       initial_status = "Contesting",
       round_status = as.character(NA)
@@ -23,6 +26,15 @@ get_results <- function(df) {
 }
 
 # ---- ranked-choice algorithm ----
+# Winning rule: a pie wins a round when it has MORE than 50% of the active
+# ballots' first-choice votes (exactly 50% is not enough).
+# Active ballots: ballots that still rank at least one pie that hasn't been
+# eliminated. When every pie on a ballot has been eliminated, that ballot is
+# "exhausted" and no longer counts toward the total. This matches standard
+# ranked-choice practice (e.g., "continuing ballots" in Maine and NYC).
+# If no winner, the pie(s) with the fewest first-choice votes are eliminated
+# (ties broken by lowest total support), and those ballots move to their next
+# choice. An exact tie that no rule can break stops with an error.
 ranked_choice_alg <- function() {
 
   # initialize voting round number
@@ -41,13 +53,13 @@ ranked_choice_alg <- function() {
         is_min_support = support == min(support),
         elim_pies = n_distinct(pie[is_min_votes == TRUE]),
         non_elim_pies = n_distinct(pie[is_min_votes == FALSE]),
-        is_winning_pie = percent >= 0.5,
-        is_winning_pie_round = max(percent) >= 0.5
+        is_winning_pie = percent > 0.5,
+        is_winning_pie_round = max(percent) > 0.5
       ) %>% 
       mutate(
         round_status = case_when(
-          # when pie eventually reaches 50% threshold
-          percent >= 0.5 ~ "Winner",
+          # when pie eventually exceeds 50% threshold
+          percent > 0.5 ~ "Winner",
           # pie in contention during winner round automatically eliminated
           is_winning_pie_round == TRUE &
             is_winning_pie == FALSE ~ "Eliminated",
@@ -75,6 +87,9 @@ ranked_choice_alg <- function() {
     elim_join <- update_status %>% 
       filter(round_status == "Eliminated") %>% 
       select(pie)
+    
+    # guard against an infinite loop when no pie can be eliminated
+    if (nrow(elim_join) == 0) stop("No pie can be eliminated (exact tie). Use the PieLaws tiebreaker.")
     
     # recalculate ballot choices based on latest eliminations
     new_ballots <- ballots %>% 

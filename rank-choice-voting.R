@@ -83,7 +83,8 @@ initial_results <- votes %>%
   select(-unranked) %>% 
   mutate(
     across(where(is.integer), ~replace_na(., 0)),
-    # % of total 1st place votes (need 50%+ to win)
+    # % of total 1st place votes (need more than 50% of active ballots to win;
+    # in round 1 every ranked ballot is active, so n_ballots is the active count)
     percent = first / n_ballots,
     # indicates "total support" (sum of 1st, 2nd, 3rd votes)
     support = rowSums(across(where(is.integer))),
@@ -118,6 +119,8 @@ lsf.str()
 # ---- combine initial voting results with all elimination rounds ----
 full_results <- ranked_choice_alg() %>% 
   bind_rows() %>% 
+  # a rank column missing from a later round (e.g., no 2nd choices left) means 0 votes
+  mutate(across(where(is.numeric), ~replace_na(., 0))) %>% 
   select(-initial_status) %>% 
   rename_with(~str_to_title(str_replace_all(., "_", " ")))
 
